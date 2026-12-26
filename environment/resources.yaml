@@ -1,0 +1,65 @@
+manifest_version: "2.1"
+package_name: "tupu-series-harmonizer"
+execution:
+  interpreter: "python3"
+  min_python: "3.10"
+  cli_entry: "scripts/tupu_cli.py"
+  safe_entry: "scripts/run_skill_safe.py"
+  offline_only: true
+  deterministic: true
+  bytecode_disabled: true
+inputs:
+  case_spec: "/input/case.json"
+  task_brief: "/input/task.md"
+  supported_modalities:
+    - "svg_series"
+    - "structured_json"
+    - "raster_panels"
+    - "mixed_series"
+outputs:
+  output_root: "/app/output"
+  work_root: "/app/work"
+  metadata_contract: "result.json"
+  reusable_configs:
+    - "style_config.json"
+    - "asset_map.json"
+    - "audit_report.json"
+  raster_dpi_floor: 300
+  raster_color_mode: "RGB"
+  raster_canvas_hex: "#FFFFFF"
+optional_backends:
+  vector_to_png:
+    - name: "cairosvg"
+      priority: 1
+      guarded: true
+    - name: "fitz"
+      priority: 2
+      guarded: true
+    - name: "matplotlib"
+      priority: 3
+      guarded: true
+    - name: "PIL"
+      priority: 4
+      guarded: true
+    - name: "stdlib_zlib_png"
+      priority: 5
+      guarded: false
+  xml_and_raster_helpers:
+    - "lxml"
+    - "cv2"
+    - "openpyxl"
+    - "docx"
+    - "pptx"
+  native_imggen_probe:
+    enabled: true
+    env_vars:
+      - "IMAGE_GEN_ENDPOINT"
+      - "IMGGEN_API_URL"
+      - "HARBOR_IMGGEN_TOOL"
+      - "OPENAI_IMAGE_MODEL"
+constraints:
+  max_text_files: 50
+  max_single_file_bytes: 524288
+  max_package_bytes: 2097152
+  max_result_json_bytes: 22528
+  forbid_binary_assets_in_package: true

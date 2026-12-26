@@ -1,0 +1,5 @@
+source,canonical
+FADS chip,Microfluidic Droplet Sorter
+PMT det,Fluorescence PMT Detector
+RT rxn,Reverse Transcription
+scRNA lib,Single-Cell RNA Library

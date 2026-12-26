@@ -1,0 +1,10 @@
+{
+  "font_family": "Arial, Helvetica, DejaVu Sans, Noto Sans CJK SC, sans-serif",
+  "title_pt": 16.5,
+  "subtitle_pt": 10.5,
+  "label_pt": 10.0,
+  "meta_pt": 8.5,
+  "min_font_pt": 7.5,
+  "min_stroke_pt": 0.75,
+  "dpi": 300
+}

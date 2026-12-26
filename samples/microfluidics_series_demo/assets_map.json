@@ -1,0 +1,17 @@
+{
+  "pump_module": {
+    "file": "pump_module.svg",
+    "role": "fluid_drive",
+    "aliases": ["Syringe Pump", "Pressure Pump", "Fluid Drive", "Pump"]
+  },
+  "micro_chip": {
+    "file": "micro_chip.svg",
+    "role": "chip_core",
+    "aliases": ["Microfluidic", "FADS chip", "Droplet Sorter", "Encapsulation Chip", "Imaging Chip"]
+  },
+  "fluor_sensor": {
+    "file": "fluor_sensor.svg",
+    "role": "optical_readout",
+    "aliases": ["Fluorescence", "PMT Detector", "Optical Sensor", "Laser Readout"]
+  }
+}

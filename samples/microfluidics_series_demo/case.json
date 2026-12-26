@@ -1,0 +1,28 @@
+{
+  "case_id": "microfluidics-series-demo-01",
+  "title": "Microfluidic Droplet Sorting and Single-Cell Barcoding Series",
+  "task_instruction": "Unify the visual style across the microfluidic workflow SVG panels using font_rules.json, style.json, assets_map.json, and terms.csv, then add the quality-control panel fig_droplet_qc specified in task.md under the exact same locked style_id.",
+  "input_files": [
+    "fig_droplet_sorting.svg",
+    "fig_barcode_encap.svg",
+    "font_rules.json",
+    "style.json",
+    "assets_map.json",
+    "terms.csv",
+    "pump_module.svg",
+    "micro_chip.svg",
+    "fluor_sensor.svg"
+  ],
+  "output_contract": {
+    "case_id": {"type": "string"},
+    "status": {"type": "string"},
+    "summary": {"type": "string"},
+    "composite_figure": {"type": "path", "value": "figure.png"},
+    "sorting_svg": {"type": "path", "value": "fig_droplet_sorting.svg"},
+    "encap_svg": {"type": "path", "value": "fig_barcode_encap.svg"},
+    "qc_svg": {"type": "path", "value": "fig_droplet_qc.svg"},
+    "style_config": {"type": "path", "value": "style_config.json"},
+    "asset_map": {"type": "path", "value": "asset_map.json"},
+    "figures": {"type": "array"}
+  }
+}
