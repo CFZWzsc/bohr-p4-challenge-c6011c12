@@ -1,38 +1,36 @@
-# SUBMISSION — 图谱系列视觉统一套件（Tupu Series Harmonizer）
-
 ## 好任务
 
-学术论文与阶段汇报中的多张关联配图（如微流控工艺流程、实验光路、电化学或分子机理分图）常在不同阶段由多人绘制，极易出现同类对象画法与色彩漂移、字号过小或发丝细线影响印刷可读性、专业术语缩写不统一、增补新图时无法锁定既有视觉参数等痛点。
+This Skill package solves a recurring scientific-communication problem: a figure family (for example a sorting panel, a leakage/encapsulation panel, and a QC panel) is assembled by different people at different times and therefore drifts in iconography, typography, stroke weight, and page geometry. The kit accepts the existing panel SVGs plus the supplied icon artwork and produces a harmonized series that reads as one visual grammar, together with an added or replacement panel synthesized under the same style identity.
 
-- **适用场景与输入形态**：覆盖四类多图科研整理需求：（一）多份矢量 SVG 图稿配套 `font_rules.json`、`style.json`、`assets_map.json`、`terms.csv` 与独立矢量图标库；（二）在 `case.json` 中以 `figures[]`、`figures_to_add[]`、`figures_to_replace[]` 给出的结构化节点—连线图谱；（三）包含 `original.png` 或多张位图面板与参考图（`ref*.png`）的栅格系列；（四）矢量与位图混合工程。
-- **核心交付目标**：在 100% 保持原图科学语义、节点计数、物理单位与阅读方向的前提下，输出风格统一的可编辑 SVG、300 DPI 纯白底 RGB PNG 预览、按契约生成的多面板总览图 `figure.png`（或前后对照图）、可直接复用的 `style_config.json` 与双向 `asset_map.json`，以及体积不超过 22,528 字节的 `/app/output/result.json`。
-- **能力边界**：绝不凭空编造未提供的实验步骤、数值或科学机理；不对纯位图强行反推底层数值或篡改既有图像内的科学主体；不擅自改变原图的横向、纵向或网格阅读顺序。
+Applicable scenarios include: multi-panel droplet, microfluidics, and assay schematics; process-flow diagrams where a small icon must be placed on the node it depicts; journal submissions that require a fixed physical canvas width; and any case where the panels must be delivered as editable SVG, print-grade PDF, and a 300 DPI preview PNG at once.
+
+Typical inputs are `case.json` (task brief, palette, `input_files`, `output_contract`, asset descriptors) and the material tree under `/input`, which holds the per-panel SVGs, the icon SVG library, `assets_map.json`, `style.json`, `font_rules.json`, and `terms.csv`. The `output_contract` declares which files and keys are mandatory.
+
+Expected deliverables in `/app/output` are `result.json` (compact JSON carrying every `output_contract` key, with `path` entries shaped `{"type": "path", "value": "<relative-file>"}`), `<stem>.svg` / `<stem>.png` / `<stem>.pdf` per harmonized or newly built panel, the series overview `figure.png` and `figure.pdf`, the reusable registries `style_config.json` and `asset_map.json`, and the measured audit digest `m2_audit.json`.
+
+Explicit non-goals: the kit does not invent scientific content, does not reinterpret quantitative results, does not redraw icons that were never supplied as vector artwork, and does not recover a full vector label layout from scanned raster inputs. Such limitations are recorded candidly in `uncertainties` rather than papered over. This matters because silently "fixed" figures are worse than honest, traceable ones, and because the harmonized series must survive downstream print checks without manual vector surgery.
 
 ## 好作品
 
-本作品以声明式场景图引擎 `tupu_kit` 为核心，配套不足 70 行的精简中文手册 `SKILL.md`、三份按需加载的专项中文规范与两级命令行入口：
+`SKILL.md` owns the workflow contract: the four-step closed loop, the `result.json` root schema, the `status` selection rule, and the routing of each concern to one script. The scripts under `/skills/weekly-skill/scripts/` carry the actual work and are invoked only through the documented entry point:
 
-1. **四阶段闭环与容错入口**：
-   - `SKILL.md` 明确划分「只读勘测 `probe` → 按需编写增补规格 → 批量统一与锁定 `build` → 非阻塞验收补齐 `finalize --autofix`」四步，首轮仅在 `/app/work/` 输出勘测清单，严禁提前写入空白 `result.json`。
-   - `scripts/tupu_cli.py` 提供统一子命令并对输出路径执行宿主机脱敏；`scripts/run_skill_safe.py` 作为容错封装，确保输入缺损或为空时依然退出码 `0` 并留下结构化 `result.json`。
-2. **六模块场景图架构（`tupu_kit/`）**：
-   - `scene_nodes.py`：定义多态图元对象（画布底板、圆角卡片、图标引用、几何徽标、带箭连线、折行文本、底部图例），同一套场景图直接驱动可编辑 SVG XML 序列化与 Pillow/Matplotlib 矢量光栅化。
-   - `ingest.py`：通过 `ChainMap` 层叠读取 `case.json`、`input_files`、`environment/` 规则与配套配置文件；自动区分主体面板、无文字矢量图标素材与 `ref*` 视觉参考图；完整解析标量、枚举及 `{"type": "path", "value": "..."}` 路径型契约。
-   - `palette.py`：按「锁定配置 `--lock-style` > `font_rules.json` 与内联规则 > `style.json` > 素材自带色 > 参考图主色采样 > Tol/Okabe-Ito 色觉安全色板」求解视觉主题，使用 WCAG 2.1 相对亮度混白保证正文对比度不低于 `7.0:1`，强制字号 `>= 10 px`、描边 `>= 0.75 px`，并生成跨图恒定的 16 位 SHA-256 `style_id`。
-   - `layout_engine.py`：兼容平铺与嵌套图层 SVG，完成图标 `<defs><symbol>` + `<use>` 嵌入、中英文字符宽折行、同行等高避碰与四边连线端点重锚；对结构化图按原方向执行防环 BFS 分层排布。
-   - `render_io.py`：全部可选依赖（`cairosvg`、`fitz`、`matplotlib`、`PIL`、`cv2`、`lxml`）均包裹在 `try/except ImportError` 中，经五级降级链路输出 300 DPI 纯白底 RGB PNG，支持 `original.png` 透明通道白底展平、多面板拼版与前后对照图合成。
-   - `verifier.py`：利用 XML 几何遍历与 Pillow `ImageStat` 统计执行 SVG/PNG 双重机检，生成双向 `asset_map.json` 与 `audit_report.json`，自动补齐路径契约产物并无损压缩 `result.json` 至 `<= 22,528 B`。
-3. **跨案例与增补图复用**：新案例直接运行相同入口即可自适应契约；向已有系列增补或替换面板时，携带 `--supplement <规格.json> --lock-style /app/output/style_config.json` 即可确保 `style_id` 与既有角色视觉规则完全不漂移。
+```bash
+python3 /skills/weekly-skill/scripts/series_ent_mf5bcf4.py --case /input/case.json --input /input --work /app/work --out /app/output/result.json
+```
+
+`series_ent_mf5bcf4.py` is the orchestrator: it reads `case.json` and `output_contract`, separates small icon SVGs from multi-node panel SVGs, and sequences the remaining stage modules. `symbol_lib_m06ab49.py` pairs icons to nodes by asset id, role, alias, and label phrase, then injects the source icon vector geometry directly into the node group. `text_fit_g_mfe04d6.py` wraps labels without dropping characters, keeps numbers glued to units, and nudges text boxes inside node rectangles clear of icons. `palette_re_ma68061.py` folds `font_rules.json`, `style.json`, and the role color maps into a single token set and stamps the resulting `style_id`. `panel_comp_ma053f5.py` performs layout composition and connector anchoring on node boundaries, while `curve_geom_m158928.py` samples cubic, quadratic, and elliptical path commands into true vector curves. `color_metr_m4cfd2e.py` measures WCAG contrast and text-fill restrictions, `vector_ren_mdb9369.py` renders SVG and writes vector PDF with Type 42 embedding, `quality_au_m25abf8.py` produces `m2_audit.json`, and `reuse_mani_m0c7175.py` maintains `asset_map.json` and `style_config.json`.
+
+Judgment and validation rules live in the pipeline, not in prose: node counts, reading direction, labels, and units are preserved; only canonical terminology from `terms.csv` is applied, with the original wording kept in `data-source-label`; physical canvas width is fixed at 183.0 mm landscape or 89.0 mm portrait; body text stays within the 5.0–7.0 pt band; strokes stay at or above 0.5 pt; alpha is premultiplied onto white so no element carries opacity below 1.
+
+Runtime failure handling is deliberately distinct across three cases. Missing materials (no series input at all) yields `insufficient_input`. Insufficient evidence (scanned raster panels without vector labels) still produces deliverables but records the limitation in `uncertainties` and may set `partial`. Execution failure surfaces as a false flag or a populated `missing_contract_paths` in the compact stdout JSON, which is diagnosed from `m2_audit.json` and `result.json` before at most one retry with a corrected `--input` directory. Vector geometry is never patched by hand.
 
 ## 好效果
 
-我们在本地离线环境下，基于完全独立设计的微流控液滴分选与单细胞编码纯文本演示集（`samples/microfluidics_series_demo/`，零二进制图片文件）完成了以下实际核验：
+Verifiable quality control begins at the contract layer: `result.json` is checked for every root key required by `output_contract` sitting directly at the root, each declared entry validated against its declared type, and every `path` value confirmed to exist on disk inside `/app/output`. The `status` literal is rejected unless it belongs to the enum or allowed list declared in `output_contract`, falling back to `success`, `partial`, or `insufficient_input` per the documented rule.
 
-1. **六项离线自动化自检（`scripts/tupu_cli.py selftest`）**：逐项验证了微流控 SVG 系列统一与缺失增补图诚实告警、携带 `--lock-style` 增补 `fig_droplet_qc` 保持 `style_id` 零漂移、动态生成含透明通道的 `original.png` 检验白底 RGB 展平与前后对照图、横向/纵向/网格三向结构化系列及悬空边丢弃，以及缺失与空 `{}` 输入的退出码 `0` 结构化降级。
-2. **单包静态规范校验与三态冒烟**：通过 `validate_monorepo.py --single-package`（零错误、零警告、零非法扩展名、零字节码或路径泄漏）及 `normal / missing / empty` 三态离线冒烟校验。
-3. **本地 DeepSeek 沙箱多轮回放验证**：在 16,384 token 响应上限与模拟 Harbor 路径下完成端到端代理回放，确认模型按四步指令完成原图统一与新增面板锁定构建，全部路径契约文件真实落盘，`result.json` 远低于 22,528 B 且 `status="answered"`、全项机检通过。
+Content traceability is checkable rather than asserted: terminology replacements store the original source wording in `data-source-label` and are enumerated in the audit output, so any quote or locator can be verified verbatim against the source files. Style harmony is checkable through the single `style_id` stamped on every panel and node group, which is derived from the merged token set in `style_config.json` and recorded in `asset_map.json`.
 
-**已知限制与诚实声明**：
-- 以上所有测试均基于本地自建微流控合成样例及边界用例，未触及平台隐藏评测数据，不编造任何外部基准分。
-- 当运行环境缺失 `cairosvg`、`fitz` 与 `matplotlib` 时，PNG 预览自动回退至场景图 Pillow 2x 光栅化或标准库纯白兜底，极端复杂贝塞尔图标的像素保真度会低于原生矢量引擎，但输出 `.svg` 仍保持 100% 完整矢量与可编辑文字。
-- 面对无矢量结构的纯位图且无原生生图模型工具的容器，工具仅统一其纯白背景、300 DPI 分辨率、物理宽度与标题框，不改写位图内部原始科学内容。
+Byte-budget control keeps `result.json` compact: the pipeline targets well under 20,500 UTF-8 bytes with a hard ceiling of 21,800 and never above 22,528, so the compliance record cannot bloat or crowd out declared keys. Numeric fields in `consistency` and `m2_compliance` are read back from the files actually written, never emitted as asserted booleans.
+
+Execution is deterministic and offline: no network access, fixed inputs from `/input`, scratch output confined to `/app/work`, and guarded optional imports (matplotlib, PyMuPDF, Pillow) backed by pure-stdlib vector PDF and PNG writers so the pipeline degrades gracefully in minimal containers. Local harness replay on the provided sample inputs confirms that `result.json` parses, that the stdout summary stays under 2 KB, and that the declared file set matches `output_contract` after a single pass.
+
