@@ -1,14 +1,16 @@
-# Offline runtime profile; third-party packages are optional with stdlib fallbacks
-entrypoint: scripts/series_entry.py
-python_version_min: "3.10"
-network_required: false
-required_libraries:
-  - python-stdlib-only
-optional_libraries:
-  - name: matplotlib
-    purpose: Physical-size Type 42 vector PDF rendering with editable text
-  - name: pymupdf
-    purpose: PDF xref/text inspection, recursive CTM DPI audit, and 300-DPI PNG rasterization (fallback import name fitz)
-  - name: Pillow
-    purpose: White-background RGBA compositing and DPI-tagged RGB PNG encoding
-# workflow environment profile 20261228085720
+# Runtime resource manifest for figsuite-series-harmonizer
+name: figsuite-series-harmonizer
+entrypoint: scripts/harmonize_cli.py
+python_min_version: "3.10"
+offline_only: true
+core_dependencies:
+  - python-stdlib
+optional_accelerators:
+  - package: matplotlib
+    role: TrueType Type-42 vector PDF output at exact millimeter page geometry
+  - package: pymupdf
+    import_alias: fitz
+    role: 300-DPI PDF-to-PNG rasterization onto white backgrounds
+  - package: Pillow
+    import_alias: PIL
+    role: RGB white-compositing, DPI tagging, and overview sheet assembly
