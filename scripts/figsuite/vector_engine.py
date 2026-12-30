@@ -43,7 +43,9 @@ CSS_NAMED_COLORS: dict[str, tuple[int, int, int]] = {
 
 UNIT_GLUE_PATTERN = re.compile(
     r"([-+]?\d+(?:\.\d+)?)\s+"
-    r"(nm|um|µm|mm|cm|m|kV|MV|V|mV|mW|uW|W|kW|MHz|GHz|kHz|Hz|ps|ns|us|µs|ms|s|min|h|C|°C|K|A|Å|g/mm|rpm|bar|Pa|kPa|MPa|mol|mM|uM|µM|nM|mg|ug|µg|mL|uL|µL|L|%)\b"
+    r"(uL/min|µL/min|mL/min|mA/cm2|mA/cm²|mV/dec|g/mm|cm-1|cm⁻¹|wt%|at%|"
+    r"nm|um|µm|mm|cm|m|kV|MV|V|mV|mW|uW|W|kW|MHz|GHz|kHz|Hz|ps|ns|us|µs|ms|s|min|h|"
+    r"C|°C|K|A|Å|eV|keV|MeV|rpm|bar|Pa|kPa|MPa|mol|mM|uM|µM|nM|M|mg|ug|µg|mL|uL|µL|L|%)(?=$|[\s,.;:)\]])"
 )
 
 
@@ -676,8 +678,13 @@ def _num(raw: str | None, default: float = 0.0) -> float:
 class IconVault:
     """Loads vector icons, matches nodes by strict priority, and bakes transform-free geometry."""
 
-    def __init__(self, descriptors: dict[str, AssetDescriptor]) -> None:
+    def __init__(
+        self,
+        descriptors: dict[str, AssetDescriptor],
+        role_icon_hints: dict[str, str] | None = None,
+    ) -> None:
         self.descriptors = descriptors
+        self.role_icon_hints: dict[str, str] = dict(role_icon_hints or {})
         self.loaded: dict[str, LoadedIcon] = {}
         self.max_arc_error_vu: float = 0.0
         for aid, desc in descriptors.items():
@@ -864,9 +871,13 @@ class IconVault:
             if best_hit is not None:
                 return best_hit[1], best_hit[2], "alias_label_match"
 
-        # Priority 4: clean geometric vector fallback inferred from label keywords
+        # Priority 4: clean geometric vector fallback inferred from role hints or label keywords
         inferred = self._infer_semantic_role(f"{node_role} {original_label} {normalized_label} {node_id}")
-        return f"builtin_{inferred}", inferred, "geometric_fallback"
+        norm_role = node_role.strip().lower().replace(" ", "_") if node_role.strip() else inferred
+        shape_hint = self.role_icon_hints.get(norm_role)
+        if shape_hint:
+            return f"builtin_{shape_hint}", norm_role, "geometric_fallback"
+        return f"builtin_{inferred}", norm_role, "geometric_fallback"
 
     @staticmethod
     def _infer_semantic_role(text: str) -> str:
@@ -956,7 +967,9 @@ class IconVault:
             if lines:
                 return lines
 
-        return self._render_builtin_glyph(asset_id, slot_x, slot_y, slot_size, stroke_hex, tint_hex, stroke_vu)
+        desc = self.descriptors.get(asset_id)
+        shape_key = (desc.icon_shape if desc and desc.icon_shape else None) or asset_id
+        return self._render_builtin_glyph(shape_key, slot_x, slot_y, slot_size, stroke_hex, tint_hex, stroke_vu)
 
     @staticmethod
     def _render_builtin_glyph(
@@ -970,6 +983,26 @@ class IconVault:
     ) -> list[str]:
         low = asset_id.lower()
         cx, cy = x + 0.5 * s, y + 0.5 * s
+        if low in ("circle", "builtin_circle"):
+            return [
+                f'      <circle cx="{cx:.2f}" cy="{cy:.2f}" r="{0.40 * s:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
+            ]
+        if low in ("square", "rect", "box", "builtin_square"):
+            return [
+                f'      <rect x="{x + 0.10 * s:.2f}" y="{y + 0.10 * s:.2f}" width="{0.80 * s:.2f}" height="{0.80 * s:.2f}" rx="{0.10 * s:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
+            ]
+        if low in ("triangle", "tri", "builtin_triangle"):
+            return [
+                f'      <polygon points="{cx:.2f},{y + 0.10 * s:.2f} {x + 0.90 * s:.2f},{y + 0.88 * s:.2f} {x + 0.10 * s:.2f},{y + 0.88 * s:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
+            ]
+        if low in ("diamond", "rhomb", "builtin_diamond"):
+            return [
+                f'      <polygon points="{cx:.2f},{y + 0.08 * s:.2f} {x + 0.92 * s:.2f},{cy:.2f} {cx:.2f},{y + 0.92 * s:.2f} {x + 0.08 * s:.2f},{cy:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
+            ]
+        if low in ("pill", "builtin_pill"):
+            return [
+                f'      <rect x="{x + 0.06 * s:.2f}" y="{y + 0.22 * s:.2f}" width="{0.88 * s:.2f}" height="{0.56 * s:.2f}" rx="{0.28 * s:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
+            ]
         if "source" in low or "laser" in low:
             return [
                 f'      <rect x="{x + 0.08 * s:.2f}" y="{y + 0.28 * s:.2f}" width="{0.52 * s:.2f}" height="{0.44 * s:.2f}" rx="{0.08 * s:.2f}" fill="{tint_hex}" stroke="{stroke_hex}" stroke-width="{sw:.2f}"/>',
@@ -1126,17 +1159,31 @@ class BoxRect:
         iy = max(0.0, min(self.y2, other.y2) - max(self.y, other.y))
         return ix * iy
 
-    def boundary_anchor(self, target_x: float, target_y: float) -> tuple[float, float]:
-        """Returns exact ray-rectangle boundary intersection on left/right/top/bottom side."""
+    def boundary_anchor_with_side(self, target_x: float, target_y: float) -> tuple[tuple[float, float], str]:
+        """Returns ((x, y), side) for exact ray-rectangle intersection on left/right/top/bottom."""
         dx = target_x - self.cx
         dy = target_y - self.cy
         if abs(dx) < 1e-6 and abs(dy) < 1e-6:
-            return self.x2, self.cy
+            return (self.x2, self.cy), "right"
         hw, hh = max(1e-6, 0.5 * self.w), max(1e-6, 0.5 * self.h)
+        if abs(dx) * hh >= abs(dy) * hw:
+            side = "right" if dx > 0 else "left"
+        else:
+            side = "bottom" if dy > 0 else "top"
         tx = hw / abs(dx) if abs(dx) > 1e-9 else float("inf")
         ty = hh / abs(dy) if abs(dy) > 1e-9 else float("inf")
         t = min(tx, ty)
-        return self.cx + dx * t, self.cy + dy * t
+        return (self.cx + dx * t, self.cy + dy * t), side
+
+    def boundary_anchor(self, target_x: float, target_y: float) -> tuple[float, float]:
+        """Returns exact ray-rectangle boundary intersection on left/right/top/bottom side."""
+        pt, _ = self.boundary_anchor_with_side(target_x, target_y)
+        return pt
+
+    def point_distance(self, px: float, py: float) -> float:
+        dx = max(self.x - px, 0.0, px - self.x2)
+        dy = max(self.y - py, 0.0, py - self.y2)
+        return math.hypot(dx, dy)
 
 
 @dataclass
@@ -1145,6 +1192,7 @@ class NodeElement:
     rect: BoxRect
     original_label: str
     normalized_label: str = ""
+    detail: str = ""
     role: str = ""
     explicit_asset: str = ""
     matched_asset_id: str = ""
@@ -1158,6 +1206,10 @@ class NodeElement:
     text_x: float = 0.0
     text_first_y: float = 0.0
     line_height_vu: float = 11.0
+    detail_lines: list[str] = field(default_factory=list)
+    detail_fs_vu: float = 7.5
+    detail_first_y: float = 0.0
+    detail_lh_vu: float = 9.2
 
 
 @dataclass
@@ -1169,6 +1221,18 @@ class ConnectorElement:
     label: str = ""
     label_pos: tuple[float, float] | None = None
     waypoints: list[tuple[float, float]] = field(default_factory=list)
+    start_side: str = "right"
+    end_side: str = "left"
+    start_gap: float = 0.0
+    end_gap: float = 0.0
+
+
+@dataclass
+class FreeAnnotation:
+    x: float
+    y: float
+    text: str
+    lines: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1208,6 +1272,8 @@ class HarmonizedPanel:
     max_arc_error_pt: float
     action: str = "provided"
     node_labels: list[str] = field(default_factory=list)
+    edge_count: int = 0
+    four_way_edge_lock_ok: bool = True
 
 
 class SeriesHarmonizer:
@@ -1216,7 +1282,7 @@ class SeriesHarmonizer:
     def __init__(self, bundle: CaseBundle) -> None:
         self.bundle = bundle
         self.style: StyleTokenSet = bundle.style
-        self.vault = IconVault(bundle.assets)
+        self.vault = IconVault(bundle.assets, role_icon_hints=bundle.style.role_icon_hints)
         self.normalizer = TerminologyNormalizer(bundle.terms)
         self.role_color_cache: dict[str, str] = dict(bundle.style.role_colors)
 
@@ -1252,7 +1318,7 @@ class SeriesHarmonizer:
         root = ET.fromstring(panel.svg_path.read_text(encoding="utf-8-sig"))
         vb_x, vb_y, vb_w, vb_h = self._extract_viewbox(root)
 
-        title_text, nodes, raw_connectors, extra_shapes, max_arc_vu = self._extract_panel_scene(
+        title_text, nodes, raw_connectors, extra_shapes, free_notes, max_arc_vu = self._extract_panel_scene(
             root, vb_x, vb_y, vb_w, vb_h
         )
         input_node_count = len(nodes)
@@ -1265,6 +1331,7 @@ class SeriesHarmonizer:
             nodes=nodes,
             raw_connectors=raw_connectors,
             extra_shapes=extra_shapes,
+            free_annotations=free_notes,
             orig_vb=(vb_x, vb_y, vb_w, vb_h),
             input_node_count=input_node_count,
             max_arc_vu=max(max_arc_vu, self.vault.max_arc_error_vu),
@@ -1275,6 +1342,7 @@ class SeriesHarmonizer:
         assert directive is not None
         n_nodes = max(1, len(directive.nodes))
         portrait = directive.orientation == "portrait"
+        is_grid = directive.orientation == "grid"
 
         nodes: list[NodeElement] = []
         if portrait:
@@ -1287,12 +1355,34 @@ class SeriesHarmonizer:
                         node_id=str(spec.get("id") or f"{panel.stem}-node-{idx + 1}"),
                         rect=BoxRect(start_x, y, box_w, box_h),
                         original_label=str(spec.get("label") or f"Stage {idx + 1}"),
+                        detail=str(spec.get("detail") or ""),
                         role=str(spec.get("role") or ""),
                         explicit_asset=str(spec.get("asset") or ""),
                     )
                 )
             vb_w = 380.0
             vb_h = max(460.0, start_y + n_nodes * box_h + (n_nodes - 1) * gap_y + 44.0)
+        elif is_grid:
+            cols = min(3, max(2, int(math.ceil(math.sqrt(n_nodes)))))
+            rows = max(1, int(math.ceil(n_nodes / cols)))
+            box_w, box_h, gap_x, gap_y = 205.0, 76.0, 44.0, 46.0
+            start_x, start_y = 32.0, 78.0
+            for idx, spec in enumerate(directive.nodes):
+                r_i, c_i = divmod(idx, cols)
+                x = start_x + c_i * (box_w + gap_x)
+                y = start_y + r_i * (box_h + gap_y)
+                nodes.append(
+                    NodeElement(
+                        node_id=str(spec.get("id") or f"{panel.stem}-node-{idx + 1}"),
+                        rect=BoxRect(x, y, box_w, box_h),
+                        original_label=str(spec.get("label") or f"Stage {idx + 1}"),
+                        detail=str(spec.get("detail") or ""),
+                        role=str(spec.get("role") or ""),
+                        explicit_asset=str(spec.get("asset") or ""),
+                    )
+                )
+            vb_w = max(720.0, start_x * 2 + cols * box_w + (cols - 1) * gap_x)
+            vb_h = max(260.0, start_y + rows * box_h + (rows - 1) * gap_y + 42.0)
         else:
             box_w = min(215.0, max(165.0, (700.0 - 44.0 * max(0, n_nodes - 1)) / n_nodes))
             box_h = 76.0
@@ -1305,6 +1395,7 @@ class SeriesHarmonizer:
                         node_id=str(spec.get("id") or f"{panel.stem}-node-{idx + 1}"),
                         rect=BoxRect(x, start_y, box_w, box_h),
                         original_label=str(spec.get("label") or f"Stage {idx + 1}"),
+                        detail=str(spec.get("detail") or ""),
                         role=str(spec.get("role") or ""),
                         explicit_asset=str(spec.get("asset") or ""),
                     )
@@ -1346,6 +1437,7 @@ class SeriesHarmonizer:
             nodes=nodes,
             raw_connectors=raw_connectors,
             extra_shapes=[],
+            free_annotations=[],
             orig_vb=(0.0, 0.0, vb_w, vb_h),
             input_node_count=len(nodes),
             max_arc_vu=self.vault.max_arc_error_vu,
@@ -1369,7 +1461,7 @@ class SeriesHarmonizer:
         vb_y: float,
         vb_w: float,
         vb_h: float,
-    ) -> tuple[str, list[NodeElement], list[ConnectorElement], list[ExtraVectorShape], float]:
+    ) -> tuple[str, list[NodeElement], list[ConnectorElement], list[ExtraVectorShape], list[FreeAnnotation], float]:
         title_candidates: list[tuple[float, float, str]] = []
         nodes: list[NodeElement] = []
         raw_lines: list[tuple[tuple[float, float], tuple[float, float]]] = []
@@ -1511,6 +1603,66 @@ class SeriesHarmonizer:
                                 bool(_get_attr(child, "marker-end")),
                             )
                         )
+            elif tag == "circle":
+                cx0, cy0 = _num(child.attrib.get("cx")), _num(child.attrib.get("cy"))
+                rr = _num(child.attrib.get("r"))
+                if rr >= 2.0:
+                    c = mat.apply(cx0, cy0)
+                    stroke_hex = ColorEngine.flatten_to_opaque_hex(_get_attr(child, "stroke"), fallback="#0072B2")
+                    fill_raw = _get_attr(child, "fill")
+                    fill_hex = (
+                        ColorEngine.make_tint(ColorEngine.flatten_to_opaque_hex(fill_raw, fallback=stroke_hex))
+                        if fill_raw and fill_raw.strip().lower() not in ("none", "transparent")
+                        else "none"
+                    )
+                    extra_shapes.append(
+                        ExtraVectorShape(
+                            kind="circle",
+                            cx=c[0],
+                            cy=c[1],
+                            rx=rr * math.hypot(mat.a, mat.b),
+                            ry=rr * math.hypot(mat.c, mat.d),
+                            stroke_hex=stroke_hex,
+                            fill_hex=fill_hex,
+                        )
+                    )
+            elif tag == "ellipse":
+                cx0, cy0 = _num(child.attrib.get("cx")), _num(child.attrib.get("cy"))
+                rrx, rry = _num(child.attrib.get("rx")), _num(child.attrib.get("ry"))
+                if rrx >= 2.0 and rry >= 2.0:
+                    c = mat.apply(cx0, cy0)
+                    stroke_hex = ColorEngine.flatten_to_opaque_hex(_get_attr(child, "stroke"), fallback="#0072B2")
+                    fill_raw = _get_attr(child, "fill")
+                    fill_hex = (
+                        ColorEngine.make_tint(ColorEngine.flatten_to_opaque_hex(fill_raw, fallback=stroke_hex))
+                        if fill_raw and fill_raw.strip().lower() not in ("none", "transparent")
+                        else "none"
+                    )
+                    extra_shapes.append(
+                        ExtraVectorShape(
+                            kind="ellipse",
+                            cx=c[0],
+                            cy=c[1],
+                            rx=rrx * math.hypot(mat.a, mat.b),
+                            ry=rry * math.hypot(mat.c, mat.d),
+                            stroke_hex=stroke_hex,
+                            fill_hex=fill_hex,
+                        )
+                    )
+            elif tag == "polygon":
+                nums = [float(v) for v in re.findall(r"[-+]?\d*\.?\d+", child.attrib.get("points", ""))]
+                pts = [mat.apply(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+                if len(pts) >= 3:
+                    stroke_hex = ColorEngine.flatten_to_opaque_hex(_get_attr(child, "stroke"), fallback="#0072B2")
+                    fill_raw = _get_attr(child, "fill")
+                    fill_hex = (
+                        ColorEngine.make_tint(ColorEngine.flatten_to_opaque_hex(fill_raw, fallback=stroke_hex))
+                        if fill_raw and fill_raw.strip().lower() not in ("none", "transparent")
+                        else "none"
+                    )
+                    extra_shapes.append(
+                        ExtraVectorShape(kind="polygon", points=pts, stroke_hex=stroke_hex, fill_hex=fill_hex)
+                    )
             elif tag == "path":
                 d = child.attrib.get("d", "")
                 subpaths, err = PathGeometry.flatten_path(d, mat)
@@ -1621,7 +1773,14 @@ class SeriesHarmonizer:
             title_candidates.sort(key=lambda item: (item[0], item[1]))
             title = title_candidates[0][2]
 
-        return title, nodes, connectors, extra_shapes, max_arc_vu
+        # Preserve remaining unconsumed free annotations (footnotes, legend notes, scale callouts)
+        free_notes: list[FreeAnnotation] = []
+        for ti, (tx, ty, txt) in enumerate(loose_texts):
+            if ti in consumed_loose_text or not txt.strip():
+                continue
+            free_notes.append(FreeAnnotation(x=tx, y=ty, text=txt.strip()))
+
+        return title, nodes, connectors, extra_shapes, free_notes, max_arc_vu
 
     @staticmethod
     def _nearest_node_idx(pt: tuple[float, float], nodes: list[NodeElement]) -> int | None:
@@ -1644,24 +1803,35 @@ class SeriesHarmonizer:
         nodes: list[NodeElement],
         raw_connectors: list[ConnectorElement],
         extra_shapes: list[ExtraVectorShape],
+        free_annotations: list[FreeAnnotation],
         orig_vb: tuple[float, float, float, float],
         input_node_count: int,
         max_arc_vu: float,
     ) -> HarmonizedPanel:
         ox, oy, ow, oh = orig_vb
         orientation = "portrait" if oh > ow * 1.05 else "landscape"
-        phys_w_mm = 89.0 if orientation == "portrait" else 183.0
+        phys_w_mm = 89.0 if orientation == "portrait" else self.style.default_width_mm
 
         # Normalize title terminology too
         title_norm, title_maps = self.normalizer.apply(title_text, panel.stem, "panel-title")
         all_term_maps: list[dict[str, str]] = list(title_maps)
 
-        # Match icons & normalize node labels
+        # Normalize free annotations terminology too
+        for fa_idx, fa in enumerate(free_annotations):
+            fa_norm, fa_maps = self.normalizer.apply(fa.text, panel.stem, f"annotation-{fa_idx + 1}")
+            fa.text = fa_norm
+            all_term_maps.extend(fa_maps)
+
+        # Match icons & normalize node labels (and optional detail subtitles)
         node_bindings: list[dict[str, Any]] = []
         for idx, nd in enumerate(nodes):
             norm_lbl, maps = self.normalizer.apply(nd.original_label, panel.stem, nd.node_id)
             nd.normalized_label = norm_lbl
             all_term_maps.extend(maps)
+            if nd.detail:
+                det_norm, det_maps = self.normalizer.apply(nd.detail, panel.stem, f"{nd.node_id}-detail")
+                nd.detail = det_norm
+                all_term_maps.extend(det_maps)
 
             aid, resolved_role, reason = self.vault.match_node(
                 nd.explicit_asset, nd.role, nd.original_label, nd.node_id, normalized_label=nd.normalized_label
@@ -1707,6 +1877,9 @@ class SeriesHarmonizer:
             max_x = max(nd.rect.x2 for nd in nodes)
             max_y = max(nd.rect.y2 for nd in nodes)
         for ex in extra_shapes:
+            if ex.kind in ("circle", "ellipse"):
+                min_x, min_y = min(min_x, ex.cx - ex.rx), min(min_y, ex.cy - ex.ry)
+                max_x, max_y = max(max_x, ex.cx + ex.rx), max(max_y, ex.cy + ex.ry)
             for p in ex.points:
                 min_x, min_y = min(min_x, p[0]), min(min_y, p[1])
                 max_x, max_y = max(max_x, p[0]), max(max_y, p[1])
@@ -1746,15 +1919,21 @@ class SeriesHarmonizer:
         # Record initial node positions before translation/separation so waypoints follow node shifts smoothly
         orig_node_centers: list[tuple[float, float]] = [(nd.rect.cx, nd.rect.cy) for nd in nodes]
 
-        # Apply canvas translation to nodes and extra shapes
+        # Apply canvas translation to nodes, extra shapes, and free annotations
         for nd in nodes:
             nd.rect = BoxRect(nd.rect.x + shift_x, nd.rect.y + shift_y, nd.rect.w, nd.rect.h)
         for ex in extra_shapes:
+            if ex.kind in ("circle", "ellipse"):
+                ex.cx += shift_x
+                ex.cy += shift_y
             ex.points = [(px + shift_x, py + shift_y) for px, py in ex.points]
             ex.subpaths = [
                 FlattenedSubpath([(px + shift_x, py + shift_y) for px, py in sp.points], closed=sp.closed)
                 for sp in ex.subpaths
             ]
+        for fa in free_annotations:
+            fa.x += shift_x
+            fa.y += shift_y
 
         # Cluster nodes into logical horizontal rows BEFORE any vertical box expansion
         row_groups = self._cluster_rows(nodes)
@@ -1821,11 +2000,15 @@ class SeriesHarmonizer:
                 for nd in nodes:
                     self._translate_node(nd, 0.0, push_y)
                 for ex in extra_shapes:
+                    if ex.kind in ("circle", "ellipse"):
+                        ex.cy += push_y
                     ex.points = [(px, py + push_y) for px, py in ex.points]
                     ex.subpaths = [
                         FlattenedSubpath([(px, py + push_y) for px, py in sp.points], closed=sp.closed)
                         for sp in ex.subpaths
                     ]
+                for fa in free_annotations:
+                    fa.y += push_y
                 vb_h = max(vb_h, max(nd.rect.y2 for nd in nodes) + margin_bot)
                 phys_h_mm = phys_w_mm * (vb_h / vb_w)
                 if phys_h_mm > 170.0:
@@ -1848,7 +2031,7 @@ class SeriesHarmonizer:
                     vb_h = max(vb_h, max(nd.rect.y2 for nd in nodes) + margin_bot)
                     phys_h_mm = phys_w_mm * (vb_h / vb_w)
 
-        # Anchor every connector cleanly onto final node rectangle boundaries (preserving curved/elbow waypoints)
+        # Anchor every connector cleanly onto final node rectangle boundaries (with 4-way side & gap measurement)
         anchored_connectors: list[ConnectorElement] = []
         for conn in raw_connectors:
             src = nodes[conn.src_idx].rect
@@ -1864,13 +2047,15 @@ class SeriesHarmonizer:
                     t = (wi + 1) / (total_wp + 1)
                     shifted_wps.append((wx + (1.0 - t) * dx1 + t * dx2, wy + (1.0 - t) * dy1 + t * dy2))
             if shifted_wps:
-                p1 = src.boundary_anchor(shifted_wps[0][0], shifted_wps[0][1])
-                p2 = dst.boundary_anchor(shifted_wps[-1][0], shifted_wps[-1][1])
+                p1, s1 = src.boundary_anchor_with_side(shifted_wps[0][0], shifted_wps[0][1])
+                p2, s2 = dst.boundary_anchor_with_side(shifted_wps[-1][0], shifted_wps[-1][1])
                 mid_pt = shifted_wps[len(shifted_wps) // 2]
             else:
-                p1 = src.boundary_anchor(dst.cx, dst.cy)
-                p2 = dst.boundary_anchor(src.cx, src.cy)
+                p1, s1 = src.boundary_anchor_with_side(dst.cx, dst.cy)
+                p2, s2 = dst.boundary_anchor_with_side(src.cx, src.cy)
                 mid_pt = (0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1]))
+            start_gap = round(src.point_distance(p1[0], p1[1]), 6)
+            end_gap = round(dst.point_distance(p2[0], p2[1]), 6)
             elbl = ""
             if conn.label:
                 elbl, emaps = self.normalizer.apply(conn.label, panel.stem, f"edge-{conn.src_idx}-{conn.dst_idx}")
@@ -1885,11 +2070,35 @@ class SeriesHarmonizer:
                     label=elbl,
                     label_pos=lbl_pos,
                     waypoints=shifted_wps,
+                    start_side=s1,
+                    end_side=s2,
+                    start_gap=start_gap,
+                    end_gap=end_gap,
                 )
             )
 
         # Nudge connector labels if any overlap with nodes or other connector labels
-        self._resolve_edge_label_collisions(anchored_connectors, nodes, annot_vu, header_bottom)
+        edge_label_boxes = self._resolve_edge_label_collisions(anchored_connectors, nodes, annot_vu, header_bottom)
+
+        # Place preserved free annotations with strict collision avoidance against nodes, header & edge labels
+        if free_annotations:
+            max_fa_bottom = self._place_free_annotations(
+                free_annotations, nodes, edge_label_boxes, annot_vu, margin_x, vb_w, header_bottom
+            )
+            if max_fa_bottom + margin_bot > vb_h:
+                vb_h = max_fa_bottom + margin_bot
+                phys_h_mm = phys_w_mm * (vb_h / vb_w)
+                if phys_h_mm > 170.0:
+                    vb_w = vb_h * (phys_w_mm / 168.0)
+                    phys_h_mm = phys_w_mm * (vb_h / vb_w)
+                    vu_per_pt = vb_w / phys_w_pt
+                    panel_tag_vu = self.style.panel_tag_pt * vu_per_pt
+                    title_vu = self.style.title_pt * vu_per_pt
+                    annot_vu = self.style.annotation_pt * vu_per_pt
+                    min_stroke_vu = self.style.min_stroke_pt * vu_per_pt
+                    node_stroke_vu = max(min_stroke_vu, self.style.node_stroke_pt * vu_per_pt)
+                    conn_stroke_vu = max(min_stroke_vu, self.style.connector_stroke_pt * vu_per_pt)
+                    icon_stroke_vu = max(min_stroke_vu, 0.65 * vu_per_pt)
 
         # Serialize crisp M2-compliant SVG
         svg_text = self._serialize_svg(
@@ -1909,6 +2118,7 @@ class SeriesHarmonizer:
             nodes=nodes,
             connectors=anchored_connectors,
             extra_shapes=extra_shapes,
+            free_annotations=free_annotations,
             node_stroke_vu=node_stroke_vu,
             conn_stroke_vu=conn_stroke_vu,
             icon_stroke_vu=icon_stroke_vu,
@@ -1918,6 +2128,7 @@ class SeriesHarmonizer:
         out_svg = self.bundle.out_dir / f"{panel.stem}.svg"
         out_svg.write_text(svg_text, encoding="utf-8")
 
+        four_way_ok = all(c.start_gap <= 0.02 and c.end_gap <= 0.02 for c in anchored_connectors)
         panel_action = panel.directive.action if panel.directive is not None else ("add" if panel.is_added else "provided")
         return HarmonizedPanel(
             stem=panel.stem,
@@ -1940,6 +2151,8 @@ class SeriesHarmonizer:
             max_arc_error_pt=round(max_arc_vu / max(1e-6, vu_per_pt), 5),
             action=panel_action,
             node_labels=[nd.normalized_label for nd in nodes],
+            edge_count=len(anchored_connectors),
+            four_way_edge_lock_ok=four_way_ok,
         )
 
     def _fit_node_interior(
@@ -1998,8 +2211,30 @@ class SeriesHarmonizer:
                 nd.normalized_label, avail_w, chosen_fs, bold=True, split_long_tokens=dense_mode
             )
 
+        # Optional node detail subtitle sizing (strictly within [min_vu, target_vu])
+        detail_fs = max(min_vu, min(chosen_fs * 0.90, min_vu * 1.08))
+        detail_lh = detail_fs * 1.22
+        detail_lines: list[str] = []
+        detail_gap = 0.0
+        if nd.detail:
+            detail_lines = wrap_label_lines(
+                nd.detail, avail_w - 2.0, detail_fs, bold=False, split_long_tokens=dense_mode
+            )
+            detail_max_w = max(estimate_text_width(ln, detail_fs, bold=False) for ln in detail_lines)
+            if detail_max_w > avail_w - 2.5:
+                extra_w = (detail_max_w - (avail_w - 2.5)) + 5.0
+                r = BoxRect(r.x, r.y, r.w + extra_w, r.h)
+                nd.rect = r
+                avail_w = (r.x2 - right_pad) - text_x
+                detail_lines = wrap_label_lines(
+                    nd.detail, avail_w - 2.0, detail_fs, bold=False, split_long_tokens=dense_mode
+                )
+            detail_gap = max(2.5, detail_fs * 0.45)
+
         # Expand box height downward (anchoring top edge r.y so previous rows are never invaded)
-        block_h = (len(chosen_lines) - 1) * line_h + chosen_fs * 1.15
+        label_h = (len(chosen_lines) - 1) * line_h + chosen_fs * 1.15
+        det_h = ((len(detail_lines) - 1) * detail_lh + detail_fs * 1.15 + detail_gap) if detail_lines else 0.0
+        block_h = label_h + det_h
         if block_h > r.h - 2.0 * v_pad:
             needed_h = block_h + 2.0 * v_pad + 3.0
             r = BoxRect(r.x, r.y, r.w, needed_h)
@@ -2011,9 +2246,13 @@ class SeriesHarmonizer:
         nd.line_height_vu = line_h
         nd.lines = chosen_lines
         nd.text_x = text_x
-        total_text_h = (len(chosen_lines) - 1) * line_h + chosen_fs
-        top_y = r.y + 0.5 * (r.h - total_text_h)
+        total_text_h = (len(chosen_lines) - 1) * line_h + chosen_fs + det_h
+        top_y = r.y + max(v_pad, 0.5 * (r.h - total_text_h))
         nd.text_first_y = top_y + chosen_fs * 0.82
+        nd.detail_lines = detail_lines
+        nd.detail_fs_vu = detail_fs
+        nd.detail_lh_vu = detail_lh
+        nd.detail_first_y = nd.text_first_y + (len(chosen_lines) - 1) * line_h + chosen_fs * 0.35 + detail_gap + detail_fs * 0.82
 
     @staticmethod
     def _translate_node(nd: NodeElement, dx: float, dy: float) -> None:
@@ -2024,6 +2263,7 @@ class SeriesHarmonizer:
             nd.icon_box = BoxRect(nd.icon_box.x + dx, nd.icon_box.y + dy, nd.icon_box.w, nd.icon_box.h)
         nd.text_x += dx
         nd.text_first_y += dy
+        nd.detail_first_y += dy
 
     @staticmethod
     def _cluster_rows(nodes: list[NodeElement]) -> list[list[int]]:
@@ -2103,8 +2343,9 @@ class SeriesHarmonizer:
         nodes: list[NodeElement],
         annot_vu: float,
         header_bottom: float,
-    ) -> None:
+    ) -> list[BoxRect]:
         placed: list[BoxRect] = [nd.rect for nd in nodes]
+        label_boxes: list[BoxRect] = []
         for conn in connectors:
             if not conn.label or conn.label_pos is None:
                 continue
@@ -2117,8 +2358,50 @@ class SeriesHarmonizer:
                 if not collides:
                     conn.label_pos = (lx, ly)
                     placed.append(cand)
+                    label_boxes.append(cand)
                     break
                 ly = ly - (h + 4.0) if attempt % 2 == 0 else ly + (h + 10.0)
+        return label_boxes
+
+    @staticmethod
+    def _place_free_annotations(
+        free_annotations: list[FreeAnnotation],
+        nodes: list[NodeElement],
+        edge_label_boxes: list[BoxRect],
+        annot_vu: float,
+        margin_x: float,
+        vb_w: float,
+        header_bottom: float,
+    ) -> float:
+        """Places preserved non-node annotations cleanly without colliding with nodes or labels."""
+        obstacles: list[BoxRect] = [nd.rect for nd in nodes] + list(edge_label_boxes)
+        max_w = max(80.0, vb_w - 2.0 * margin_x)
+        line_h = annot_vu * 1.24
+        max_bottom = header_bottom
+
+        for fa in free_annotations:
+            lines = wrap_label_lines(fa.text, max_w, annot_vu, bold=False)
+            bw = max((estimate_text_width(ln, annot_vu, bold=False) for ln in lines), default=20.0)
+            bh = (len(lines) - 1) * line_h + annot_vu * 1.1
+            x = max(margin_x, min(fa.x, vb_w - margin_x - bw))
+            top_y = max(header_bottom + 8.0, fa.y - annot_vu * 0.85)
+            for _ in range(24):
+                cand = BoxRect(x, top_y, bw, bh)
+                hit = False
+                for ob in obstacles:
+                    if cand.intersection_area(ob) > 0.2:
+                        top_y = ob.y2 + 6.0
+                        hit = True
+                        break
+                if not hit:
+                    break
+            fa.x = x
+            fa.y = top_y + annot_vu * 0.82
+            fa.lines = lines
+            placed_box = BoxRect(x, top_y, bw, bh)
+            obstacles.append(placed_box)
+            max_bottom = max(max_bottom, placed_box.y2)
+        return max_bottom
 
     def _serialize_svg(
         self,
@@ -2138,6 +2421,7 @@ class SeriesHarmonizer:
         nodes: list[NodeElement],
         connectors: list[ConnectorElement],
         extra_shapes: list[ExtraVectorShape],
+        free_annotations: list[FreeAnnotation],
         node_stroke_vu: float,
         conn_stroke_vu: float,
         icon_stroke_vu: float,
@@ -2146,12 +2430,18 @@ class SeriesHarmonizer:
         ff = xml_escape(self.style.font_family)
         sid = xml_escape(self.style.style_id)
         cr = self.style.corner_radius_vu
+        edge_col = (
+            self.style.edge_color
+            if ColorEngine.contrast_ratio(self.style.edge_color, self.style.background_hex) >= 3.0
+            else "#222222"
+        )
 
         out: list[str] = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{phys_w_mm:.1f}mm" height="{phys_h_mm:.1f}mm" '
             f'viewBox="0 0 {vb_w:.2f} {vb_h:.2f}" data-style-id="{sid}" '
-            f'data-panel-stem="{xml_escape(panel.stem)}" data-panel-letter="{xml_escape(panel.panel_letter)}">',
-            f'  <rect x="0" y="0" width="{vb_w:.2f}" height="{vb_h:.2f}" fill="{self.style.background_hex}" stroke="none"/>',
+            f'data-panel-stem="{xml_escape(panel.stem)}" data-panel-letter="{xml_escape(panel.panel_letter)}" '
+            f'data-fonttype-svg="none">',
+            f'  <rect id="layer-background-rect" x="0" y="0" width="{vb_w:.2f}" height="{vb_h:.2f}" fill="{self.style.background_hex}" stroke="none"/>',
             f'  <text x="{tag_x:.2f}" y="{tag_y:.2f}" font-family="{ff}" font-size="{panel_tag_vu:.2f}" '
             f'font-weight="700" fill="#000000" data-panel-label="{xml_escape(panel.panel_letter)}">{xml_escape(panel.panel_letter)}</text>',
         ]
@@ -2171,7 +2461,7 @@ class SeriesHarmonizer:
                 out.append(f'    <tspan x="{title_x:.2f}" y="{ly:.2f}">{xml_escape(ln)}</tspan>')
             out.append("  </text>")
 
-        # Preserved non-node scientific vector artwork (curves/paths/polylines)
+        # Preserved non-node scientific vector artwork (curves/paths/polylines/polygons/circles/ellipses)
         if extra_shapes:
             out.append(f'  <g id="layer-artwork" data-style-id="{sid}">')
             arrow_len_ex = max(6.0, conn_stroke_vu * 4.5)
@@ -2183,6 +2473,19 @@ class SeriesHarmonizer:
                     pts = " ".join(f"{px:.2f},{py:.2f}" for px, py in ex.points)
                     out.append(
                         f'    <polyline points="{pts}" fill="none" stroke="{ex.stroke_hex}" stroke-width="{sw:.2f}" stroke-linejoin="round"/>'
+                    )
+                elif ex.kind == "polygon" and len(ex.points) >= 3:
+                    pts = " ".join(f"{px:.2f},{py:.2f}" for px, py in ex.points)
+                    out.append(
+                        f'    <polygon points="{pts}" fill="{ex.fill_hex}" stroke="{ex.stroke_hex}" stroke-width="{sw:.2f}" stroke-linejoin="round"/>'
+                    )
+                elif ex.kind == "circle" and ex.rx > 0:
+                    out.append(
+                        f'    <circle cx="{ex.cx:.2f}" cy="{ex.cy:.2f}" r="{ex.rx:.2f}" fill="{ex.fill_hex}" stroke="{ex.stroke_hex}" stroke-width="{sw:.2f}"/>'
+                    )
+                elif ex.kind == "ellipse" and ex.rx > 0 and ex.ry > 0:
+                    out.append(
+                        f'    <ellipse cx="{ex.cx:.2f}" cy="{ex.cy:.2f}" rx="{ex.rx:.2f}" ry="{ex.ry:.2f}" fill="{ex.fill_hex}" stroke="{ex.stroke_hex}" stroke-width="{sw:.2f}"/>'
                     )
                 elif ex.kind == "path" and ex.subpaths:
                     d_str = PathGeometry.subpaths_to_svg_d(ex.subpaths)
@@ -2201,7 +2504,7 @@ class SeriesHarmonizer:
                             px, py = -uy * arrow_half_ex, ux * arrow_half_ex
                             apts = f"{ax2:.2f},{ay2:.2f} {bx + px:.2f},{by + py:.2f} {bx - px:.2f},{by - py:.2f}"
                             out.append(
-                                f'    <polygon points="{apts}" fill="{ex.stroke_hex}" stroke="{ex.stroke_hex}" stroke-width="{max(sw * 0.65, min_sw_vu):.2f}"/>'
+                                f'    <polygon points="{apts}" fill="{ex.stroke_hex}" stroke="{ex.stroke_hex}" stroke-width="{max(sw * 0.65, min_sw_vu):.2f}" data-arrowhead="true"/>'
                             )
             out.append("  </g>")
 
@@ -2225,22 +2528,30 @@ class SeriesHarmonizer:
                 ux, uy = dx / dist, dy / dist
                 bx, by = x2 - ux * arrow_len, y2 - uy * arrow_len
                 px, py = -uy * arrow_half, ux * arrow_half
+                src_nid = xml_escape(nodes[conn.src_idx].node_id)
+                dst_nid = xml_escape(nodes[conn.dst_idx].node_id)
+                side_attrs = (
+                    f'data-source-node="{src_nid}" data-target-node="{dst_nid}" '
+                    f'data-start-side="{conn.start_side}" data-end-side="{conn.end_side}"'
+                )
                 if conn.waypoints:
                     path_pts = [(x1, y1), *conn.waypoints, (bx, by)]
                     d_parts = [f"M {path_pts[0][0]:.2f} {path_pts[0][1]:.2f}"]
                     d_parts.extend(f"L {pt[0]:.2f} {pt[1]:.2f}" for pt in path_pts[1:])
                     out.append(
                         f'    <path id="conn-{ci + 1}" d="{" ".join(d_parts)}" fill="none" '
-                        f'stroke="#222222" stroke-width="{conn_stroke_vu:.2f}" stroke-linecap="round" stroke-linejoin="round"/>'
+                        f'stroke="{edge_col}" stroke-width="{conn_stroke_vu:.2f}" stroke-linecap="round" '
+                        f'stroke-linejoin="round" {side_attrs}/>'
                     )
                 else:
                     out.append(
                         f'    <line id="conn-{ci + 1}" x1="{x1:.2f}" y1="{y1:.2f}" x2="{bx:.2f}" y2="{by:.2f}" '
-                        f'stroke="#222222" stroke-width="{conn_stroke_vu:.2f}" stroke-linecap="round"/>'
+                        f'stroke="{edge_col}" stroke-width="{conn_stroke_vu:.2f}" stroke-linecap="round" {side_attrs}/>'
                     )
                 pts = f"{x2:.2f},{y2:.2f} {bx + px:.2f},{by + py:.2f} {bx - px:.2f},{by - py:.2f}"
                 out.append(
-                    f'    <polygon points="{pts}" fill="#222222" stroke="#222222" stroke-width="{max(conn_stroke_vu * 0.65, min_sw_vu):.2f}"/>'
+                    f'    <polygon points="{pts}" fill="{edge_col}" stroke="{edge_col}" '
+                    f'stroke-width="{max(conn_stroke_vu * 0.65, min_sw_vu):.2f}" data-arrowhead="true"/>'
                 )
                 if conn.label and conn.label_pos is not None:
                     lx, ly = conn.label_pos
@@ -2250,12 +2561,13 @@ class SeriesHarmonizer:
                     )
             out.append("  </g>")
 
-        # Harmonized nodes with baked vector icons and wrapped non-overlapping labels
+        # Harmonized nodes with baked vector icons and wrapped non-overlapping labels + optional detail subtitles
         for nd in nodes:
             r = nd.rect
             out.append(
                 f'  <g id="{xml_escape(nd.node_id)}" data-style-id="{sid}" '
-                f'data-role="{xml_escape(nd.role)}" data-asset-id="{xml_escape(nd.matched_asset_id)}" '
+                f'data-role="{xml_escape(nd.role)}" data-kind="{xml_escape(nd.role)}" '
+                f'data-asset="{xml_escape(nd.matched_asset_id)}" data-asset-id="{xml_escape(nd.matched_asset_id)}" '
                 f'data-source-label="{xml_escape(nd.original_label)}" '
                 f'data-full-label="{xml_escape(nd.normalized_label)}">'
             )
@@ -2267,7 +2579,8 @@ class SeriesHarmonizer:
             if nd.icon_box is not None:
                 ib = nd.icon_box
                 out.append(
-                    f'    <g data-icon-slot="true" data-asset-id="{xml_escape(nd.matched_asset_id)}" '
+                    f'    <g data-icon-slot="true" data-icon-role="{xml_escape(nd.role)}" '
+                    f'data-asset-id="{xml_escape(nd.matched_asset_id)}" '
                     f'data-icon-bbox="{ib.x:.2f},{ib.y:.2f},{ib.w:.2f},{ib.h:.2f}">'
                 )
                 out.extend(
@@ -2287,20 +2600,60 @@ class SeriesHarmonizer:
                 out.append(
                     f'    <text x="{nd.text_x:.2f}" y="{nd.text_first_y:.2f}" font-family="{ff}" '
                     f'font-size="{nd.font_size_vu:.2f}" font-weight="600" fill="{nd.text_ink}" '
-                    f'data-source-label="{xml_escape(nd.original_label)}" '
+                    f'data-text-role="node_label" data-source-label="{xml_escape(nd.original_label)}" '
                     f'data-full-label="{xml_escape(nd.normalized_label)}">{xml_escape(nd.lines[0])}</text>'
                 )
             else:
                 out.append(
                     f'    <text x="{nd.text_x:.2f}" y="{nd.text_first_y:.2f}" font-family="{ff}" '
                     f'font-size="{nd.font_size_vu:.2f}" font-weight="600" fill="{nd.text_ink}" '
-                    f'data-source-label="{xml_escape(nd.original_label)}" '
+                    f'data-text-role="node_label" data-source-label="{xml_escape(nd.original_label)}" '
                     f'data-full-label="{xml_escape(nd.normalized_label)}">'
                 )
                 for li, ln in enumerate(nd.lines):
                     ly = nd.text_first_y + li * nd.line_height_vu
                     out.append(f'      <tspan x="{nd.text_x:.2f}" y="{ly:.2f}">{xml_escape(ln)}</tspan>')
                 out.append("    </text>")
+
+            if nd.detail_lines:
+                if len(nd.detail_lines) == 1:
+                    out.append(
+                        f'    <text x="{nd.text_x:.2f}" y="{nd.detail_first_y:.2f}" font-family="{ff}" '
+                        f'font-size="{nd.detail_fs_vu:.2f}" font-weight="400" fill="{nd.text_ink}" '
+                        f'data-text-role="node_detail">{xml_escape(nd.detail_lines[0])}</text>'
+                    )
+                else:
+                    out.append(
+                        f'    <text x="{nd.text_x:.2f}" y="{nd.detail_first_y:.2f}" font-family="{ff}" '
+                        f'font-size="{nd.detail_fs_vu:.2f}" font-weight="400" fill="{nd.text_ink}" '
+                        f'data-text-role="node_detail">'
+                    )
+                    for li, ln in enumerate(nd.detail_lines):
+                        ly = nd.detail_first_y + li * nd.detail_lh_vu
+                        out.append(f'      <tspan x="{nd.text_x:.2f}" y="{ly:.2f}">{xml_escape(ln)}</tspan>')
+                    out.append("    </text>")
+            out.append("  </g>")
+
+        # Preserved non-node free-standing annotations (legend/footnote text)
+        if free_annotations:
+            out.append(f'  <g id="layer-annotations" data-style-id="{sid}">')
+            fa_lh = annot_vu * 1.24
+            for fa in free_annotations:
+                lines = fa.lines or [fa.text]
+                if len(lines) == 1:
+                    out.append(
+                        f'    <text x="{fa.x:.2f}" y="{fa.y:.2f}" font-family="{ff}" font-size="{annot_vu:.2f}" '
+                        f'font-weight="400" fill="#000000" data-text-role="annotation">{xml_escape(lines[0])}</text>'
+                    )
+                else:
+                    out.append(
+                        f'    <text x="{fa.x:.2f}" y="{fa.y:.2f}" font-family="{ff}" font-size="{annot_vu:.2f}" '
+                        f'font-weight="400" fill="#000000" data-text-role="annotation">'
+                    )
+                    for li, ln in enumerate(lines):
+                        ly = fa.y + li * fa_lh
+                        out.append(f'      <tspan x="{fa.x:.2f}" y="{ly:.2f}">{xml_escape(ln)}</tspan>')
+                    out.append("    </text>")
             out.append("  </g>")
 
         out.append("</svg>")

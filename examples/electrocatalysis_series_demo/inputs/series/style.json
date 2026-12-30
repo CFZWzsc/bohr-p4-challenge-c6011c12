@@ -1,0 +1,12 @@
+{
+  "font_family": "Arial, Helvetica, DejaVu Sans",
+  "stroke_width": 1.05,
+  "corner_radius": 7.5,
+  "edge_color": "#1F2937",
+  "role_colors": {
+    "catalyst_prep": "#0F766E",
+    "electrochemical_drive": "#0072B2",
+    "reactor_cell": "#D55E00",
+    "operando_spectroscopy": "#7C3AED"
+  }
+}

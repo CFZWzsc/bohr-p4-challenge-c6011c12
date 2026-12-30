@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import struct
+import warnings
 import xml.etree.ElementTree as ET
 import zlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .vector_engine import (
     MM_PER_INCH,
@@ -29,17 +32,25 @@ try:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.backends.backend_pdf import FigureCanvasPdf, PdfPages
     from matplotlib.figure import Figure
+    from matplotlib.font_manager import FontProperties, findSystemFonts
 
     HAS_MATPLOTLIB = True
 except ImportError:
     HAS_MATPLOTLIB = False
+    FontProperties = None  # type: ignore[assignment]
+    findSystemFonts = None  # type: ignore[assignment]
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF >= 1.24
 
     HAS_FITZ = True
 except ImportError:
-    HAS_FITZ = False
+    try:
+        import fitz  # legacy PyMuPDF import alias
+
+        HAS_FITZ = True
+    except ImportError:
+        HAS_FITZ = False
 
 try:
     from PIL import Image as PilImage
@@ -47,6 +58,114 @@ try:
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
+
+
+class FontResolver:
+    """Resolves CJK TrueType fonts on demand for clean Type-42 PDF glyph embedding."""
+
+    _cjk_cache: dict[str, Any] | None = None
+
+    @classmethod
+    def _discover_cjk(cls) -> dict[str, Any]:
+        if cls._cjk_cache is not None:
+            return cls._cjk_cache
+
+        def _first_existing(paths: list[str]) -> str:
+            for item in paths:
+                if item and Path(item).is_file():
+                    return item
+            return ""
+
+        cjk_reg = _first_existing(
+            [
+                "C:/Windows/Fonts/simhei.ttf",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.otf",
+                "C:/Windows/Fonts/msyh.ttc",
+            ]
+        )
+        cjk_bold = _first_existing(
+            [
+                "C:/Windows/Fonts/simhei.ttf",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.otf",
+                "C:/Windows/Fonts/msyhbd.ttc",
+            ]
+        ) or cjk_reg
+
+        if not cjk_reg and findSystemFonts is not None:
+            try:
+                for fpath in findSystemFonts():
+                    low = Path(fpath).name.lower().replace("-", "").replace("_", "")
+                    if any(k in low for k in ("simhei", "notosanscjk", "wqymicrohei", "wqyzenhei", "sourcehansans", "msyh")):
+                        cjk_reg = fpath
+                        cjk_bold = fpath
+                        break
+            except Exception:
+                pass
+
+        cls._cjk_cache = {
+            "cjk_reg": cjk_reg,
+            "cjk_bold": cjk_bold or cjk_reg,
+            "has_cjk": bool(cjk_reg),
+        }
+        return cls._cjk_cache
+
+    @staticmethod
+    def contains_cjk(text: str) -> bool:
+        return any(ord(ch) >= 0x2E80 for ch in text)
+
+    @classmethod
+    def font_properties(cls, text: str, bold: bool) -> Any | None:
+        if FontProperties is None or not cls.contains_cjk(text):
+            return None
+        info = cls._discover_cjk()
+        if not info.get("has_cjk"):
+            return None
+        fpath = info.get("cjk_bold" if bold else "cjk_reg", "")
+        if not fpath:
+            return None
+        try:
+            return FontProperties(fname=fpath)
+        except Exception:
+            return None
+
+
+@contextmanager
+def _quiet_matplotlib() -> Iterator[None]:
+    mpl_logger = logging.getLogger("matplotlib")
+    ft_logger = logging.getLogger("fontTools")
+    prev_mpl = mpl_logger.level
+    prev_ft = ft_logger.level
+    mpl_logger.setLevel(logging.ERROR)
+    ft_logger.setLevel(logging.ERROR)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+    finally:
+        mpl_logger.setLevel(prev_mpl)
+        ft_logger.setLevel(prev_ft)
+
+
+def flatten_3d_panes(fig: Any) -> int:
+    """Forces opaque white panes on any Axes3D to prevent alpha < 1.0 PDF transparency."""
+    adjusted = 0
+    for ax in getattr(fig, "axes", []):
+        if getattr(ax, "name", "") == "3d" or (hasattr(ax, "xaxis") and hasattr(ax.xaxis, "panecolor")):
+            try:
+                ax.set_facecolor("#FFFFFF")
+                for axis_name in ("xaxis", "yaxis", "zaxis"):
+                    axis_obj = getattr(ax, axis_name, None)
+                    if axis_obj is not None and hasattr(axis_obj, "panecolor"):
+                        axis_obj.panecolor = (1.0, 1.0, 1.0, 1.0)
+                adjusted += 1
+            except Exception:
+                continue
+    return adjusted
 
 
 @dataclass
@@ -335,12 +454,16 @@ class PrintExporter:
                 "ps.fonttype": 42,
                 "svg.fonttype": "none",
                 "font.family": "sans-serif",
-                "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica", "Liberation Sans"],
+                "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica", "Liberation Sans", "SimHei", "Noto Sans CJK SC"],
+                "figure.facecolor": "#FFFFFF",
+                "axes.facecolor": "#FFFFFF",
+                "savefig.facecolor": "#FFFFFF",
             }
-            with matplotlib.rc_context(rc=rc_overrides):
+            with matplotlib.rc_context(rc=rc_overrides), _quiet_matplotlib():
                 for p in panels:
                     pdf_path = self.out_dir / f"{p.stem}.pdf"
                     fig, err_pt = self._build_mpl_figure(p.svg_path)
+                    flatten_3d_panes(fig)
                     max_arc_err_pt = max(max_arc_err_pt, err_pt)
                     canvas = FigureCanvasPdf(fig)
                     canvas.print_pdf(str(pdf_path))
@@ -348,7 +471,8 @@ class PrintExporter:
 
                 with PdfPages(str(overview_pdf)) as pdf_book:
                     for p in panels:
-                        fig, err_pt = self._build_mpl_figure(p.svg_path)
+                        fig, err_pt = self._build_mpl_figure(p.svg_path, max_height_mm=170.0)
+                        flatten_3d_panes(fig)
                         max_arc_err_pt = max(max_arc_err_pt, err_pt)
                         pdf_book.savefig(fig, facecolor="#FFFFFF")
         else:
@@ -381,9 +505,13 @@ class PrintExporter:
             max_arc_error_pt=round(max_arc_err_pt, 5),
         )
 
-    def _build_mpl_figure(self, svg_path: Path) -> tuple[Any, float]:
+    def _build_mpl_figure(self, svg_path: Path, max_height_mm: float | None = None) -> tuple[Any, float]:
         root = ET.fromstring(svg_path.read_text(encoding="utf-8-sig"))
         phys_w_mm, phys_h_mm, vb_w, vb_h = _parse_svg_dims(root)
+        if max_height_mm is not None and phys_h_mm > max_height_mm:
+            scale_down = max_height_mm / phys_h_mm
+            phys_w_mm *= scale_down
+            phys_h_mm = max_height_mm
         vu_per_pt = vb_w / (phys_w_mm * PT_PER_MM)
 
         fig = Figure(figsize=(phys_w_mm / MM_PER_INCH, phys_h_mm / MM_PER_INCH), dpi=self.dpi, facecolor="#FFFFFF")
@@ -505,6 +633,7 @@ class PrintExporter:
                 anchor = str(elem.attrib.get("text-anchor", "start")).lower()
                 ha = "center" if anchor == "middle" else ("right" if anchor == "end" else "left")
                 ink = "#000000" if fc == "none" else fc
+                bold_flag = weight == "bold"
                 tspans = [c for c in list(elem) if _strip_ns(c.tag).lower() == "tspan"]
                 if tspans:
                     for ts in tspans:
@@ -513,33 +642,43 @@ class PrintExporter:
                             continue
                         tx = _num(ts.attrib.get("x") or elem.attrib.get("x"))
                         ty = _num(ts.attrib.get("y") or elem.attrib.get("y"))
+                        fp = FontResolver.font_properties(txt, bold_flag)
+                        font_kw: dict[str, Any] = (
+                            {"fontproperties": fp}
+                            if fp is not None
+                            else {"fontfamily": "sans-serif", "fontweight": weight}
+                        )
                         ax.text(
                             tx,
                             ty,
                             txt,
                             fontsize=fs_pt,
-                            fontweight=weight,
-                            fontfamily="sans-serif",
                             color=ink,
                             ha=ha,
                             va="baseline",
                             zorder=z_counter + 5.0,
+                            **font_kw,
                         )
                 else:
                     txt = elem.text or ""
                     if txt.strip():
                         tx, ty = _num(elem.attrib.get("x")), _num(elem.attrib.get("y"))
+                        fp = FontResolver.font_properties(txt, bold_flag)
+                        font_kw = (
+                            {"fontproperties": fp}
+                            if fp is not None
+                            else {"fontfamily": "sans-serif", "fontweight": weight}
+                        )
                         ax.text(
                             tx,
                             ty,
                             txt,
                             fontsize=fs_pt,
-                            fontweight=weight,
-                            fontfamily="sans-serif",
                             color=ink,
                             ha=ha,
                             va="baseline",
                             zorder=z_counter + 5.0,
+                            **font_kw,
                         )
 
         return fig, round(max_arc_vu / max(1e-6, vu_per_pt), 5)
@@ -649,16 +788,20 @@ class PrintExporter:
             imgs = [PilImage.open(str(p)).convert("RGB") for p in panel_pngs if p.is_file()]
             if not imgs:
                 return
+            cols = 1 if len(imgs) <= 2 else 2
+            rows = (len(imgs) + cols - 1) // cols
             margin = 48
             gap = 36
-            max_w = max(im.width for im in imgs)
-            total_h = margin * 2 + sum(im.height for im in imgs) + gap * max(0, len(imgs) - 1)
-            canvas = PilImage.new("RGB", (max_w + margin * 2, total_h), (255, 255, 255))
-            cur_y = margin
-            for im in imgs:
-                offset_x = margin + (max_w - im.width) // 2
-                canvas.paste(im, (offset_x, cur_y))
-                cur_y += im.height + gap
+            cell_w = max(im.width for im in imgs)
+            cell_h = max(im.height for im in imgs)
+            canvas_w = margin * 2 + cols * cell_w + max(0, cols - 1) * gap
+            canvas_h = margin * 2 + rows * cell_h + max(0, rows - 1) * gap
+            canvas = PilImage.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
+            for idx, im in enumerate(imgs):
+                r_i, c_i = divmod(idx, cols)
+                ox = margin + c_i * (cell_w + gap) + (cell_w - im.width) // 2
+                oy = margin + r_i * (cell_h + gap) + (cell_h - im.height) // 2
+                canvas.paste(im, (ox, oy))
                 im.close()
             canvas.save(str(out_png), format="PNG", dpi=(self.dpi, self.dpi))
             return

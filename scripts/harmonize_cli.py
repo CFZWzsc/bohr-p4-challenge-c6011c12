@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import zlib
@@ -35,6 +36,8 @@ def run_pipeline(
 ) -> dict[str, Any]:
     """Executes the full load -> harmonize -> export -> read-back audit pipeline safely."""
     work_dir.mkdir(parents=True, exist_ok=True)
+    if result_path.suffix.lower() != ".json":
+        result_path = result_path / "result.json"
     result_path.parent.mkdir(parents=True, exist_ok=True)
 
     loader = CaseLoader(
@@ -134,7 +137,7 @@ def _build_synthetic_ctm_pdf(out_pdf: Path) -> None:
 
 
 def run_selftest() -> int:
-    """Runs 11 self-contained deterministic verification tests."""
+    """Runs 15 self-contained deterministic verification tests."""
     results: dict[str, bool] = {}
 
     # Test 1: Color premultiplication & WCAG contrast >= 14.0:1 on white title ink
@@ -453,7 +456,189 @@ def run_selftest() -> int:
             and 'id="layer-connectors"' in pc_svg
             and '<path id="conn-1"' in pc_svg
             and "<polygon points=" in pc_svg.split('id="layer-connectors"', 1)[1]
+            and 'data-arrowhead="true"' in pc_svg
         )
+
+        # Test 12: Chinese task.md added-panel directives, CJK rendering & TSV terminology table
+        zh_in = tmp / "zh_in"
+        zh_out = tmp / "zh_out"
+        zh_in.mkdir()
+        (zh_in / "pump_icon.svg").write_text(icon_svg.read_text(encoding="utf-8"), encoding="utf-8")
+        (zh_in / "assets_map.json").write_text(
+            json.dumps({"pump_module": {"file": "pump_icon.svg", "role": "fluid_drive", "aliases": ["微泵", "Pump"]}}),
+            encoding="utf-8",
+        )
+        (zh_in / "terms.tsv").write_text("source\tcanonical\n液滴产生\t液滴生成\n50uL/min\t50 uL/min\n", encoding="utf-8")
+        (zh_in / "task.md").write_text(
+            "请新增 `fig_droplet_qc`：\n"
+            "标题：`面板C：微流控液滴质控流程`\n"
+            "布局方向：`横向`\n"
+            "- `N1`：`液滴产生 (50uL/min)`（角色 `fluid_drive`，素材 `pump_module`）\n"
+            "- `N2`：`光学分选检测`（角色 `optical_detect`）\n"
+            "- 连线：`N1 -> N2`（标签 `输运`）\n",
+            encoding="utf-8",
+        )
+        (zh_in / "case.json").write_text(
+            json.dumps({"case_id": "selftest-zh-tsv", "input_files": ["assets_map.json", "pump_icon.svg", "terms.tsv"]}),
+            encoding="utf-8",
+        )
+        zh_sum = run_pipeline(zh_in / "case.json", zh_in, tmp / "w_zh", zh_out / "result.json")
+        zh_svg = (zh_out / "fig_droplet_qc.svg").read_text(encoding="utf-8") if (zh_out / "fig_droplet_qc.svg").is_file() else ""
+        results["chinese_task_cjk_and_tsv_terms"] = (
+            zh_sum["ok"] is True
+            and zh_sum["status"] == "success"
+            and zh_sum["panels"] == 1
+            and "液滴生成 (50 uL/min)" in zh_svg
+            and "光学分选检测" in zh_svg
+            and ">输运<" in zh_svg
+            and 'data-asset="pump_module"' in zh_svg
+            and (zh_out / "fig_droplet_qc.pdf").is_file()
+            and (zh_out / "fig_droplet_qc.png").is_file()
+        )
+
+        # Test 13: Inline figure_series + in-place figures_to_replace + grid orientation + node detail + tuple edges
+        in_repl = tmp / "inline_repl_in"
+        out_repl = tmp / "inline_repl_out"
+        in_repl.mkdir()
+        (in_repl / "panel_orig.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 240">'
+            '<g id="old1"><rect x="30" y="80" width="160" height="60" fill="#eee" stroke="#333"/>'
+            '<text x="50" y="116" font-size="14">Old Obsolete Node</text></g></svg>',
+            encoding="utf-8",
+        )
+        (in_repl / "case.json").write_text(
+            json.dumps(
+                {
+                    "case_id": "selftest-inline-replace-grid",
+                    "input_files": ["panel_orig.svg"],
+                    "assets": [{"kind": "catalyst", "icon": "diamond", "color": "#009E73"}],
+                    "figures_to_replace": [
+                        {
+                            "id": "panel_orig",
+                            "title": "Replaced Panel A",
+                            "nodes": [
+                                {"node_id": "R1", "label": "Fresh Catalyst", "detail": "2.5 wt% loading", "kind": "catalyst"},
+                                {"node_id": "R2", "label": "Operando Probe", "detail": "300 K ambient", "kind": "sensor"},
+                            ],
+                            "links": [["1", "2", "measure"]],
+                        }
+                    ],
+                    "figures_to_add": [
+                        {
+                            "figure": {
+                                "id": "grid_panel",
+                                "title": "2x2 Synthesis Matrix",
+                                "direction": "grid",
+                                "stages": [
+                                    {"id": "G1", "name": "Mix", "detail": "pH 7.2"},
+                                    {"id": "G2", "name": "Heat", "detail": "450 C"},
+                                    {"id": "G3", "name": "Wash", "detail": "DI H2O"},
+                                    {"id": "G4", "name": "Dry", "detail": "80 C"},
+                                ],
+                                "relations": [["G1", "G2"], ["G2", "G3"], ["G3", "G4"]],
+                            }
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        rep_sum = run_pipeline(in_repl / "case.json", in_repl, tmp / "w_rep", out_repl / "result.json")
+        rep_svg = (out_repl / "panel_orig.svg").read_text(encoding="utf-8") if (out_repl / "panel_orig.svg").is_file() else ""
+        grid_p_svg = (out_repl / "grid_panel.svg").read_text(encoding="utf-8") if (out_repl / "grid_panel.svg").is_file() else ""
+        results["inline_replace_grid_detail_and_tuple_edges"] = (
+            rep_sum["ok"] is True
+            and rep_sum["panels"] == 2
+            and rep_sum["svg_m2_pass"] == 2
+            and "Fresh Catalyst" in rep_svg
+            and "2.5 wt% loading" in rep_svg
+            and "Old Obsolete Node" not in rep_svg
+            and ">measure<" in rep_svg
+            and "450 C" in grid_p_svg
+        )
+
+        # Test 14: Nested contract fields, pipe enum, markdown path target & <=7100 char lossless compaction
+        oc_in = tmp / "oc_in"
+        oc_out = tmp / "oc_out"
+        oc_in.mkdir()
+        (oc_in / "panel_oc.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240">'
+            '<g id="n1"><rect x="30" y="80" width="180" height="64" fill="#eef" stroke="#0072B2"/>'
+            '<text x="48" y="118" font-size="13">Input Cell</text></g>'
+            '<line x1="210" y1="112" x2="290" y2="112" stroke="#222"/>'
+            '<g id="n2"><rect x="290" y="80" width="180" height="64" fill="#efe" stroke="#009E73"/>'
+            '<text x="308" y="118" font-size="13">Readout Module</text></g></svg>',
+            encoding="utf-8",
+        )
+        (oc_in / "case.json").write_text(
+            json.dumps(
+                {
+                    "case_id": "selftest-contract-fields",
+                    "input_files": ["panel_oc.svg"],
+                    "output_contract": {
+                        "status": "answered | partial | insufficient_input",
+                        "fields": {
+                            "summary_report": {"type": "path", "value": "reports/harmonization.md"},
+                            "metrics_summary": {"type": "object"},
+                            "verification_checks": {"type": "array"},
+                            "exported_files": {"type": "array"},
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        oc_sum = run_pipeline(oc_in / "case.json", oc_in, tmp / "w_oc", oc_out)
+        oc_doc = json.loads((oc_out / "result.json").read_text(encoding="utf-8"))
+        results["nested_contract_pipe_enum_md_and_char_cap"] = (
+            oc_sum["ok"] is True
+            and oc_doc["status"] == "answered"
+            and oc_doc["summary_report"] == {"type": "path", "value": "reports/harmonization.md"}
+            and (oc_out / "reports" / "harmonization.md").is_file()
+            and isinstance(oc_doc.get("metrics_summary"), dict)
+            and oc_doc["metrics_summary"].get("nodes") == 2
+            and isinstance(oc_doc.get("verification_checks"), list)
+            and len(oc_doc["verification_checks"]) >= 6
+            and isinstance(oc_doc.get("exported_files"), list)
+            and oc_sum["result_chars"] <= 7100
+        )
+
+        # Test 15: End-to-end clean-room packaged example (electrocatalysis_series_demo)
+        demo_dir = SCRIPT_DIR.parent / "examples" / "electrocatalysis_series_demo"
+        if (demo_dir / "case.json").is_file():
+            demo_out = tmp / "demo_out"
+            demo_sum = run_pipeline(demo_dir / "case.json", demo_dir, tmp / "w_demo", demo_out / "result.json")
+            demo_doc = json.loads((demo_out / "result.json").read_text(encoding="utf-8"))
+            demo_assets = json.loads((demo_out / "asset_map.json").read_text(encoding="utf-8"))
+            demo_syn_svg = (demo_out / "ecat_synthesis.svg").read_text(encoding="utf-8") if (demo_out / "ecat_synthesis.svg").is_file() else ""
+            demo_qc_svg = (demo_out / "ecat_stability_qc.svg").read_text(encoding="utf-8") if (demo_out / "ecat_stability_qc.svg").is_file() else ""
+            demo_json_blob = "\n".join(
+                (demo_out / fn).read_text(encoding="utf-8")
+                for fn in ("result.json", "style_config.json", "asset_map.json", "m2_audit.json")
+            )
+            results["cleanroom_electrocatalysis_demo_e2e"] = (
+                demo_sum["ok"] is True
+                and demo_doc["status"] == "success"
+                and demo_sum["panels"] == 3
+                and demo_sum["svg_m2_pass"] == 3
+                and demo_sum["pdf_ok"] is True
+                and demo_sum["png_ok"] is True
+                and demo_sum["missing_contract_paths"] == []
+                and demo_sum["result_chars"] <= 7100
+                and "Catalyst loading fixed" in demo_syn_svg
+                and "500 C" in demo_syn_svg
+                and "CO2 Reduction Flow Cell" in demo_qc_svg
+                and "10 mA/cm2" in demo_qc_svg
+                and len(demo_assets.get("registered_assets", {})) == 3
+                and all(
+                    isinstance(v.get("source_sha256"), str) and len(v["source_sha256"]) == 64
+                    for v in demo_assets["registered_assets"].values()
+                )
+                and (str(tmp) not in demo_json_blob)
+                and (str(demo_dir) not in demo_json_blob)
+            )
+        else:
+            results["cleanroom_electrocatalysis_demo_e2e"] = False
 
     passed = sum(1 for v in results.values() if v)
     total = len(results)
@@ -465,10 +650,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Harmonize scientific figure series with icon reuse, style lock, and M2 print audit."
     )
-    parser.add_argument("--case", type=str, default="/input/case.json", help="Path to case.json")
+    parser.add_argument(
+        "--case",
+        type=str,
+        default=os.environ.get("SK_CASE_PATH") or "/input/case.json",
+        help="Path to case.json or case directory",
+    )
     parser.add_argument("--input", type=str, default="/input", help="Input directory containing figure assets")
-    parser.add_argument("--work", type=str, default="/app/work", help="Working scratch directory")
-    parser.add_argument("--out", type=str, default="/app/output/result.json", help="Output result.json path")
+    parser.add_argument(
+        "--work",
+        type=str,
+        default=os.environ.get("SK_WORK_DIR") or "/app/work",
+        help="Working scratch directory",
+    )
+    parser.add_argument(
+        "--out",
+        "--output",
+        dest="out",
+        type=str,
+        default=os.environ.get("SK_OUTPUT") or "/app/output/result.json",
+        help="Output result.json path or output directory",
+    )
     parser.add_argument("--selftest", action="store_true", help="Run built-in deterministic verification suite")
     args = parser.parse_args(argv)
 
@@ -479,6 +681,8 @@ def main(argv: list[str] | None = None) -> int:
     input_p = Path(args.input) if args.input else None
     work_p = Path(args.work)
     out_p = Path(args.out)
+    if out_p.suffix.lower() != ".json":
+        out_p = out_p / "result.json"
 
     try:
         summary = run_pipeline(case_p, input_p, work_p, out_p)

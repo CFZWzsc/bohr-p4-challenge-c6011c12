@@ -6,7 +6,8 @@ __all__ = [
     "manifest_loader",
     "vector_engine",
     "print_exporter",
+    "reuse_registry",
     "compliance_verifier",
 ]
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"

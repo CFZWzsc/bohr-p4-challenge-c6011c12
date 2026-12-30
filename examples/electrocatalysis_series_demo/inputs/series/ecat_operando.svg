@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 270">
+  <text x="26" y="34" font-family="Courier New" font-size="17" fill="#334455">Panel B: Operando Synchrotron CO2RR Cell</text>
+  <g id="op-pot" data-role="electrochemical_drive">
+    <rect x="24" y="88" width="206" height="74" fill="#dceeff" stroke="#0055aa" stroke-width="1.0"/>
+    <text x="42" y="128" font-family="Courier New" font-size="13">Potentiostat (-0.8 V RHE pot.)</text>
+  </g>
+  <path d="M 230 125 C 250 100 266 150 286 125" fill="none" stroke="#222222" stroke-width="1.2"/>
+  <g id="op-cell" data-role="reactor_cell">
+    <rect x="286" y="88" width="206" height="74" fill="#ffebd6" stroke="#cc5500" stroke-width="1.0"/>
+    <text x="304" y="128" font-family="Courier New" font-size="13">CO2RR Flow Cell (10mA/cm2)</text>
+  </g>
+  <line x1="492" y1="125" x2="544" y2="125" stroke="#222222" stroke-width="1.2"/>
+  <g id="op-xas" data-role="operando_spectroscopy">
+    <rect x="544" y="88" width="194" height="74" fill="#efe6ff" stroke="#6d28d9" stroke-width="1.0"/>
+    <text x="562" y="128" font-family="Courier New" font-size="13">Operando XAS det (8.98 keV)</text>
+  </g>
+</svg>

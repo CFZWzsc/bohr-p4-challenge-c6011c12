@@ -1,0 +1,25 @@
+{
+  "case_id": "ecat-series-demo-01",
+  "title": "Electrocatalytic CO2 Reduction Series Harmonization Demo",
+  "input_files": [
+    "inputs/series/ecat_synthesis.svg",
+    "inputs/series/ecat_operando.svg",
+    "inputs/series/style.json",
+    "inputs/series/assets_map.json",
+    "inputs/series/potentiostat_icon.svg",
+    "inputs/series/flow_cell_icon.svg",
+    "inputs/series/xas_detector_icon.svg",
+    "inputs/series/terms.csv"
+  ],
+  "output_contract": {
+    "case_id": {"type": "string"},
+    "status": {"type": "string", "enum": ["success", "partial", "insufficient_input"]},
+    "ecat_synthesis_svg": {"type": "path", "value": "ecat_synthesis.svg"},
+    "ecat_operando_svg": {"type": "path", "value": "ecat_operando.svg"},
+    "ecat_stability_qc_svg": {"type": "path", "value": "ecat_stability_qc.svg"},
+    "overview_png": {"type": "path", "value": "figure.png"},
+    "style_config": {"type": "string"},
+    "asset_map": {"type": "string"},
+    "figures": {"type": "array"}
+  }
+}

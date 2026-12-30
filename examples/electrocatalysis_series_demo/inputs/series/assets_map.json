@@ -1,0 +1,17 @@
+{
+  "potentiostat_icon": {
+    "file": "potentiostat_icon.svg",
+    "role": "electrochemical_drive",
+    "aliases": ["Potentiostat", "RHE", "Constant-Current", "Bias Drive"]
+  },
+  "flow_cell_icon": {
+    "file": "flow_cell_icon.svg",
+    "role": "reactor_cell",
+    "aliases": ["Flow Cell", "Gas-Diffusion", "Electrolyzer", "Cathode"]
+  },
+  "xas_detector_icon": {
+    "file": "xas_detector_icon.svg",
+    "role": "operando_spectroscopy",
+    "aliases": ["XAS", "Fluorescence Detector", "Synchrotron", "Spectroscopy"]
+  }
+}
